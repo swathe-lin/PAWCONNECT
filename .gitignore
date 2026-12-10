@@ -1,0 +1,21 @@
+### Backend (Spring Boot / Maven) ###
+pawconnect-backend/target/
+pawconnect-backend/.idea/
+pawconnect-backend/*.iml
+pawconnect-backend/.env
+pawconnect-backend/src/main/resources/application-local.properties
+
+### Frontend (Vite / React / Node) ###
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+frontend/.env
+frontend/*.local
+
+### System, Logs & Editor ###
+.vscode/
+.env
+*.env
+*.log
+.DS_Store
+Thumbs.db
