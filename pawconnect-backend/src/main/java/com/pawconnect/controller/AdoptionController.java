@@ -27,6 +27,28 @@ public class AdoptionController {
 
     private final AdoptionService adoptionService;
 
+    @GetMapping
+    public ResponseEntity<List<AdoptionResponse>> getAdoptions(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) {
+            return ResponseEntity.ok(List.of());
+        }
+
+        boolean isShelter = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SHELTER".equals(a.getAuthority()));
+        if (isShelter) {
+            return ResponseEntity.ok(adoptionService.getShelterApplications(authentication.getName()));
+        }
+
+        boolean isAdopter = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADOPTER".equals(a.getAuthority()));
+        if (isAdopter) {
+            return ResponseEntity.ok(adoptionService.getMyApplications(authentication.getName()));
+        }
+
+        return ResponseEntity.ok(List.of());
+    }
+
     @PostMapping
     @PreAuthorize("hasRole('ADOPTER')")
     public ResponseEntity<AdoptionResponse> submitApplication(
