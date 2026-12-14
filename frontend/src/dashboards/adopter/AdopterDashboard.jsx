@@ -56,6 +56,8 @@ import {
   markRoleNotificationsRead,
 } from "../../utils/pawconnectSync";
 
+const SHARED_PETS_KEY = SYNC_KEYS.PETS || "pawconnect_pets";
+
 const NAV_ITEMS = [
   { id: "overview", label: "Dashboard", icon: LayoutDashboard },
   { id: "browse-pets", label: "Browse Pets", icon: Search },
@@ -362,6 +364,15 @@ const INITIAL_APPOINTMENTS = [
 
 const APP_STAGES = ["Submitted", "Shelter Review", "Home Check", "Approved"];
 
+function readSyncedShelterPets() {
+  const fromSharedKey = readSyncList(SHARED_PETS_KEY, []);
+  if (Array.isArray(fromSharedKey) && fromSharedKey.length > 0) {
+    return fromSharedKey;
+  }
+  const fromFallbackKey = readSyncList("pawconnect_shelter_pets", []);
+  return Array.isArray(fromFallbackKey) ? fromFallbackKey : [];
+}
+
 function resolvePetPhoto(pet, idx = 0) {
   const direct = pet?.photoUrl || pet?.imageUrl || pet?.image || pet?.photo || "";
   if (typeof direct === "string" && direct.trim()) return direct.trim();
@@ -395,14 +406,37 @@ function enrichPet(pet, idx = 0) {
   };
 }
 
-function buildFullPetCatalog(apiPets = []) {
-  const existing = new Set(apiPets.map((p) => String(p.name || "").trim().toLowerCase()));
-  return [
-    ...apiPets.map((p, idx) => enrichPet(p, idx)),
-    ...EXTRA_COMPANIONS
-      .filter((c) => !existing.has(c.name.toLowerCase()))
-      .map((c, idx) => enrichPet(c, idx + apiPets.length)),
-  ];
+function buildFullPetCatalog(apiPets = [], syncedPets = []) {
+  const seenIds = new Set();
+  const seenPetSignatures = new Set();
+  const merged = [];
+
+  const addCandidate = (rawPet, idx) => {
+    if (!rawPet || !rawPet.name) return;
+    const enriched = enrichPet(rawPet, idx);
+    const idKey =
+      enriched.id !== null && enriched.id !== undefined && String(enriched.id).trim() !== ""
+        ? String(enriched.id).trim().toLowerCase()
+        : "";
+    const sigKey = [
+      String(enriched.name || "").trim().toLowerCase(),
+      String(enriched.species || "").trim().toLowerCase(),
+      String(enriched.breed || "").trim().toLowerCase(),
+    ].join("|");
+
+    if (idKey && seenIds.has(idKey)) return;
+    if (seenPetSignatures.has(sigKey)) return;
+
+    if (idKey) seenIds.add(idKey);
+    seenPetSignatures.add(sigKey);
+    merged.push(enriched);
+  };
+
+  (syncedPets || []).forEach((p, idx) => addCandidate(p, idx));
+  (apiPets || []).forEach((p, idx) => addCandidate(p, idx + merged.length));
+  EXTRA_COMPANIONS.forEach((c, idx) => addCandidate(c, idx + merged.length));
+
+  return merged;
 }
 
 function getStageIndex(status) {
@@ -418,7 +452,8 @@ export default function AdopterDashboard({ user, onLogout }) {
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState(null);
 
-  const [pets, setPets] = useState(() => buildFullPetCatalog([]));
+  const [apiPetsCache, setApiPetsCache] = useState([]);
+  const [pets, setPets] = useState(() => buildFullPetCatalog([], readSyncedShelterPets()));
   const [applications, setApplications] = useState(() =>
     readSyncList(SYNC_KEYS.ADOPTIONS, INITIAL_APPLICATIONS)
   );
@@ -525,6 +560,10 @@ export default function AdopterDashboard({ user, onLogout }) {
 
   useEffect(() => {
     const refreshSyncedStores = () => {
+      const latestShelterPets = readSyncedShelterPets();
+      setPets((prev) =>
+        buildFullPetCatalog(apiPetsCache.length > 0 ? apiPetsCache : prev, latestShelterPets)
+      );
       setApplications(readSyncList(SYNC_KEYS.ADOPTIONS, INITIAL_APPLICATIONS));
       setCertificates((prev) => {
         const synced = readSyncList(SYNC_KEYS.CERTIFICATES, null);
@@ -543,7 +582,7 @@ export default function AdopterDashboard({ user, onLogout }) {
       window.removeEventListener("storage", refreshSyncedStores);
       window.removeEventListener("pawconnect-sync", refreshSyncedStores);
     };
-  }, []);
+  }, [apiPetsCache]);
 
   useEffect(() => {
     let active = true;
@@ -561,7 +600,8 @@ export default function AdopterDashboard({ user, onLogout }) {
           const list = Array.isArray(petsRes.value.data)
             ? petsRes.value.data
             : petsRes.value.data?.content || [];
-          setPets(buildFullPetCatalog(list));
+          setApiPetsCache(list);
+          setPets(buildFullPetCatalog(list, readSyncedShelterPets()));
         }
 
         if (appsRes.status === "fulfilled") {
@@ -654,7 +694,6 @@ export default function AdopterDashboard({ user, onLogout }) {
     [carePlans]
   );
 
-  // Strict deduplication for both Adoption Certificates and Health Certificates
   const allCertificates = useMemo(() => {
     const adopterLabel = profileForm.fullName || user?.fullName || user?.name || "Anurag";
 
@@ -812,7 +851,10 @@ export default function AdopterDashboard({ user, onLogout }) {
       if (genderFilter !== "ALL" && String(pet.gender || "").toUpperCase() !== genderFilter) {
         return false;
       }
-      if (locationFilter !== "ALL" && String(pet.location || "").toLowerCase() !== locationFilter.toLowerCase()) {
+      if (
+        locationFilter !== "ALL" &&
+        String(pet.location || "").toLowerCase() !== locationFilter.toLowerCase()
+      ) {
         return false;
       }
       return true;
@@ -1729,7 +1771,9 @@ export default function AdopterDashboard({ user, onLogout }) {
                             <div
                               key={stage}
                               className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
-                                completed ? "bg-[#EFF6FF] text-[#172554]" : "bg-slate-50 text-slate-400"
+                                completed
+                                  ? "bg-[#EFF6FF] text-[#172554]"
+                                  : "bg-slate-50 text-slate-400"
                               }`}
                             >
                               {completed ? (
@@ -1748,7 +1792,7 @@ export default function AdopterDashboard({ user, onLogout }) {
               </div>
 
               <div className="pc-card overflow-hidden">
-                <div className="border-b border-slate-100 bg-gradient-to-r from-[#F8FAFC] to-[#EFF6FF]/60 p-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div className="border-b border-slate-100 bg-linear-to-r from-[#F8FAFC] to-[#EFF6FF]/60 p-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div className="flex items-center gap-3">
                     <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#2563EB] text-white shadow-sm">
                       <ShieldCheck className="h-5 w-5" />
@@ -1805,7 +1849,7 @@ export default function AdopterDashboard({ user, onLogout }) {
                     const requiredSlots = [
                       {
                         type: "Address & ID Proof",
-                        hint: "Aadhaar, Passport, or Utility Bill",
+                        hint: "Government ID or Utility Bill",
                       },
                       {
                         type: "Home Environment",
@@ -2961,7 +3005,11 @@ export default function AdopterDashboard({ user, onLogout }) {
         isOpen={Boolean(viewingApp)}
         onClose={() => setViewingApp(null)}
         title={viewingApp ? `${viewingApp.id} — ${viewingApp.petName}` : "Application Details"}
-        subtitle={viewingApp ? `${viewingApp.shelterName || "City Paw Shelter"} • Submitted ${viewingApp.submittedDate || "2026-12-10"}` : ""}
+        subtitle={
+          viewingApp
+            ? `${viewingApp.shelterName || "City Paw Shelter"} • Submitted ${viewingApp.submittedDate || "2026-12-10"}`
+            : ""
+        }
       >
         {viewingApp && (
           <div className="space-y-4 text-xs">

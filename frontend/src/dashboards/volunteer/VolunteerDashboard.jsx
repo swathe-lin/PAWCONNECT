@@ -853,7 +853,6 @@ export default function VolunteerDashboard({ user, onLogout }) {
                   Step through each verified stage from acceptance to shelter transfer.
                 </p>
               </div>
-
               <div className="space-y-4">
                 {tasks.map((task) => {
                   const activeIdx = Math.max(
@@ -1063,7 +1062,7 @@ export default function VolunteerDashboard({ user, onLogout }) {
                     alt="Volunteer field response"
                     className="h-full w-full object-cover opacity-65"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-900/35 to-transparent p-6 flex flex-col justify-end text-white">
+                  <div className="absolute inset-0 bg-linear-to-t from-slate-950/85 via-slate-900/35 to-transparent p-6 flex flex-col justify-end text-white">
                     <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold w-fit mb-2">
                       <ShieldCheck className="h-3.5 w-3.5" />
                       <span>Verified Field Volunteer</span>

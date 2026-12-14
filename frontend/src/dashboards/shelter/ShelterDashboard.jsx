@@ -55,9 +55,11 @@ import {
   readSyncList,
   writeSyncList,
   pushCrossNotification,
-  getNotificationsForRole,
-  markRoleNotificationsRead,
 } from "../../utils/pawconnectSync";
+
+const SHARED_PETS_KEY = SYNC_KEYS?.PETS || "pawconnect_pets";
+const SHARED_ADOPTIONS_KEY = SYNC_KEYS?.ADOPTIONS || "pawconnect_adoptions";
+const SHARED_CERTS_KEY = SYNC_KEYS?.CERTIFICATES || "pawconnect_certificates";
 
 const NAV_ITEMS = [
   { id: "overview", label: "Dashboard", icon: LayoutDashboard },
@@ -96,6 +98,7 @@ const INITIAL_SHELTER_PETS = [
     age: 2,
     gender: "MALE",
     location: "Nanganallur, Chennai",
+    shelterName: "City Paw Shelter & Rescue",
     status: "AVAILABLE",
     photoUrl: SHELTER_IMAGES.GOLDEN_RETRIEVER,
     vaccinationNotes: "Rabies, DHPPiL & Dewormed",
@@ -109,6 +112,7 @@ const INITIAL_SHELTER_PETS = [
     age: 2,
     gender: "MALE",
     location: "Pallavaram, Chennai",
+    shelterName: "City Paw Shelter & Rescue",
     status: "AVAILABLE",
     photoUrl: SHELTER_IMAGES.INDIE,
     vaccinationNotes: "Anti-Rabies & Core Canine Vaccines Complete",
@@ -122,6 +126,7 @@ const INITIAL_SHELTER_PETS = [
     age: 2,
     gender: "FEMALE",
     location: "Velachery, Chennai",
+    shelterName: "City Paw Shelter & Rescue",
     status: "AVAILABLE",
     photoUrl: SHELTER_IMAGES.PERSIAN,
     vaccinationNotes: "FVRCP & Rabies complete",
@@ -216,14 +221,10 @@ const INITIAL_CERTIFICATES = [
   {
     id: "PC-2026-1187",
     certificateNumber: "PC-2026-1187",
-    title: "PawCert Official Adoption Certificate — Luna",
-    type: "ADOPTION_CERTIFICATE",
     petName: "Luna",
     adopterName: "Kavya Nair",
     shelterName: "City Paw Shelter & Rescue",
-    issuedBy: "City Paw Shelter & Rescue",
     issuedDate: "2026-12-11",
-    notes: "Verified pet adoption & shelter placement certificate",
     status: "ISSUED",
   },
 ];
@@ -258,29 +259,31 @@ function getFallbackPetImage(pet) {
   return SHELTER_IMAGES.GOLDEN_RETRIEVER;
 }
 
+function syncPetsStore(nextPets) {
+  writeSyncList(SHARED_PETS_KEY, nextPets);
+  writeSyncList("pawconnect_shelter_pets", nextPets);
+}
+
 export default function ShelterDashboard({ user, onLogout }) {
   const [activeTab, setActiveTab] = useState("overview");
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState(null);
 
-  const [pets, setPets] = useState(INITIAL_SHELTER_PETS);
-  const [applications, setApplications] = useState(() =>
-    readSyncList(SYNC_KEYS.ADOPTIONS, INITIAL_APPLICATIONS)
-  );
-  const [rescues, setRescues] = useState(() =>
-    readSyncList(SYNC_KEYS.RESCUES, INITIAL_RESCUES)
-  );
-  const [volunteers, setVolunteers] = useState(INITIAL_VOLUNTEERS);
-  const [certificates, setCertificates] = useState(() =>
-    readSyncList(SYNC_KEYS.CERTIFICATES, INITIAL_CERTIFICATES)
-  );
-  const [selectedCertId, setSelectedCertId] = useState(() => {
-    const initialCerts = readSyncList(SYNC_KEYS.CERTIFICATES, INITIAL_CERTIFICATES);
-    return initialCerts[0]?.id || INITIAL_CERTIFICATES[0].id;
+  const [pets, setPets] = useState(() => {
+    const synced = readSyncList(SHARED_PETS_KEY, []);
+    return synced.length > 0 ? synced : INITIAL_SHELTER_PETS;
   });
-  const [crossNotifications, setCrossNotifications] = useState(() =>
-    getNotificationsForRole("SHELTER")
-  );
+  const [applications, setApplications] = useState(() => {
+    const synced = readSyncList(SHARED_ADOPTIONS_KEY, []);
+    return synced.length > 0 ? synced : INITIAL_APPLICATIONS;
+  });
+  const [rescues, setRescues] = useState(INITIAL_RESCUES);
+  const [volunteers, setVolunteers] = useState(INITIAL_VOLUNTEERS);
+  const [certificates, setCertificates] = useState(() => {
+    const synced = readSyncList(SHARED_CERTS_KEY, []);
+    return synced.length > 0 ? synced : INITIAL_CERTIFICATES;
+  });
+  const [selectedCertId, setSelectedCertId] = useState(INITIAL_CERTIFICATES[0].id);
   const [fullViewMap, setFullViewMap] = useState({});
   const [docSearch, setDocSearch] = useState("");
   const [docStatusFilter, setDocStatusFilter] = useState("ALL");
@@ -345,24 +348,23 @@ export default function ShelterDashboard({ user, onLogout }) {
       "Dedicated to ethical pet adoption, street rescue triage, emergency veterinary care, and verified PawCert adoption documentation across Chennai.",
   });
 
-  // Keep Shelter synced with shared localStorage updates from Adopter & Volunteer
   useEffect(() => {
-    const refreshSyncedStores = () => {
-      setApplications(readSyncList(SYNC_KEYS.ADOPTIONS, INITIAL_APPLICATIONS));
-      setRescues(readSyncList(SYNC_KEYS.RESCUES, INITIAL_RESCUES));
-      const syncedCerts = readSyncList(SYNC_KEYS.CERTIFICATES, INITIAL_CERTIFICATES);
-      if (syncedCerts.length > 0) {
-        setCertificates(syncedCerts);
-      }
-      setCrossNotifications(getNotificationsForRole("SHELTER"));
+    const handleSync = () => {
+      const syncedPets = readSyncList(SHARED_PETS_KEY, []);
+      if (syncedPets.length > 0) setPets(syncedPets);
+
+      const syncedApps = readSyncList(SHARED_ADOPTIONS_KEY, []);
+      if (syncedApps.length > 0) setApplications(syncedApps);
+
+      const syncedCerts = readSyncList(SHARED_CERTS_KEY, []);
+      if (syncedCerts.length > 0) setCertificates(syncedCerts);
     };
 
-    refreshSyncedStores();
-    window.addEventListener("storage", refreshSyncedStores);
-    window.addEventListener("pawconnect-sync", refreshSyncedStores);
+    window.addEventListener("storage", handleSync);
+    window.addEventListener("pawconnect-sync", handleSync);
     return () => {
-      window.removeEventListener("storage", refreshSyncedStores);
-      window.removeEventListener("pawconnect-sync", refreshSyncedStores);
+      window.removeEventListener("storage", handleSync);
+      window.removeEventListener("pawconnect-sync", handleSync);
     };
   }, []);
 
@@ -385,21 +387,39 @@ export default function ShelterDashboard({ user, onLogout }) {
           const list = Array.isArray(petsRes.value.data)
             ? petsRes.value.data
             : petsRes.value.data?.content || [];
-          if (list.length > 0) {
-            setPets(
-              list.map((p, idx) => ({
-                ...p,
-                location:
-                  p.location ||
-                  INITIAL_SHELTER_PETS[idx % INITIAL_SHELTER_PETS.length]
-                    .location,
-                photoUrl: sanitizeImageUrl(
-                  p.photoUrl || p.imageUrl,
-                  p.breed,
-                  p.species
-                ),
-              }))
-            );
+          const syncedPets = readSyncList(SHARED_PETS_KEY, []);
+          const normalizedApiPets = list.map((p, idx) => ({
+            ...p,
+            location:
+              p.location ||
+              INITIAL_SHELTER_PETS[idx % INITIAL_SHELTER_PETS.length].location,
+            shelterName: p.shelterName || orgProfile.organizationName,
+            photoUrl: sanitizeImageUrl(
+              p.photoUrl || p.imageUrl,
+              p.breed,
+              p.species
+            ),
+          }));
+
+          const mergedPets = [...syncedPets, ...normalizedApiPets].filter(
+            (item, index, arr) => {
+              if (!item || !item.name) return false;
+              return (
+                arr.findIndex(
+                  (other) =>
+                    (other.id && item.id && String(other.id) === String(item.id)) ||
+                    (String(other.name).trim().toLowerCase() ===
+                      String(item.name).trim().toLowerCase() &&
+                      String(other.breed || "").trim().toLowerCase() ===
+                        String(item.breed || "").trim().toLowerCase())
+                ) === index
+              );
+            }
+          );
+
+          if (mergedPets.length > 0) {
+            setPets(mergedPets);
+            syncPetsStore(mergedPets);
           }
         }
 
@@ -407,11 +427,11 @@ export default function ShelterDashboard({ user, onLogout }) {
           const list = Array.isArray(appsRes.value.data)
             ? appsRes.value.data
             : appsRes.value.data?.content || [];
-          const existingShared = readSyncList(SYNC_KEYS.ADOPTIONS, []);
-          if (existingShared.length > 0) {
-            setApplications(existingShared);
+          const syncedApps = readSyncList(SHARED_ADOPTIONS_KEY, []);
+          if (syncedApps.length > 0) {
+            setApplications(syncedApps);
           } else if (list.length > 0) {
-            const mapped = list.map((a) => ({
+            const normalizedApps = list.map((a) => ({
               ...a,
               applicantName: a.applicantName || a.adopterName || "Anurag",
               photoUrl: a.photoUrl || SHELTER_IMAGES.GOLDEN_RETRIEVER,
@@ -427,8 +447,8 @@ export default function ShelterDashboard({ user, onLogout }) {
                     },
                   ],
             }));
-            setApplications(mapped);
-            writeSyncList(SYNC_KEYS.ADOPTIONS, mapped);
+            setApplications(normalizedApps);
+            writeSyncList(SHARED_ADOPTIONS_KEY, normalizedApps);
           }
         }
 
@@ -436,17 +456,14 @@ export default function ShelterDashboard({ user, onLogout }) {
           const list = Array.isArray(rescuesRes.value.data)
             ? rescuesRes.value.data
             : rescuesRes.value.data?.content || [];
-          const existingRescues = readSyncList(SYNC_KEYS.RESCUES, []);
-          if (existingRescues.length > 0) {
-            setRescues(existingRescues);
-          } else if (list.length > 0) {
-            const mappedRescues = list.map((r) => ({
-              ...r,
-              location: r.location || "Velachery Main Road, Chennai",
-              photoUrl: r.photoUrl || SHELTER_IMAGES.RESCUE_PUP,
-            }));
-            setRescues(mappedRescues);
-            writeSyncList(SYNC_KEYS.RESCUES, mappedRescues);
+          if (list.length > 0) {
+            setRescues(
+              list.map((r) => ({
+                ...r,
+                location: r.location || "Velachery Main Road, Chennai",
+                photoUrl: r.photoUrl || SHELTER_IMAGES.RESCUE_PUP,
+              }))
+            );
           }
         }
 
@@ -454,16 +471,15 @@ export default function ShelterDashboard({ user, onLogout }) {
           const list = Array.isArray(certsRes.value.data)
             ? certsRes.value.data
             : certsRes.value.data?.content || [];
-          const existingCerts = readSyncList(SYNC_KEYS.CERTIFICATES, []);
-          const mergedCerts =
-            existingCerts.length > 0
-              ? existingCerts
-              : list.length > 0
-              ? list
-              : INITIAL_CERTIFICATES;
-          setCertificates(mergedCerts);
-          writeSyncList(SYNC_KEYS.CERTIFICATES, mergedCerts);
-          if (mergedCerts[0]?.id) setSelectedCertId(mergedCerts[0].id);
+          const syncedCerts = readSyncList(SHARED_CERTS_KEY, []);
+          if (syncedCerts.length > 0) {
+            setCertificates(syncedCerts);
+            setSelectedCertId(syncedCerts[0].id);
+          } else if (list.length > 0) {
+            setCertificates(list);
+            setSelectedCertId(list[0].id);
+            writeSyncList(SHARED_CERTS_KEY, list);
+          }
         }
       } finally {
         if (active) setLoading(false);
@@ -474,7 +490,7 @@ export default function ShelterDashboard({ user, onLogout }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [orgProfile.organizationName]);
 
   const availablePetsCount = useMemo(
     () =>
@@ -544,15 +560,6 @@ export default function ShelterDashboard({ user, onLogout }) {
 
   const notifications = useMemo(() => {
     const list = [];
-    crossNotifications.forEach((cn) => {
-      list.push({
-        id: cn.id,
-        category: cn.category || "Sync",
-        title: cn.title,
-        detail: `${cn.detail} (${cn.createdAt})`,
-        tab: cn.tab || "overview",
-      });
-    });
     applications.forEach((app) => {
       list.push({
         id: `notif-app-${app.id}`,
@@ -589,7 +596,7 @@ export default function ShelterDashboard({ user, onLogout }) {
       });
     });
     return list;
-  }, [crossNotifications, applications, rescues, certificates]);
+  }, [applications, rescues, certificates]);
 
   const unreadNotificationsCount = useMemo(
     () => notifications.filter((n) => !readIds.includes(n.id)).length,
@@ -672,7 +679,10 @@ export default function ShelterDashboard({ user, onLogout }) {
     );
     const payload = {
       ...petForm,
+      name: petForm.name.trim(),
+      breed: petForm.breed.trim() || "Companion Breed",
       age: petForm.age === "" ? null : Number(petForm.age),
+      shelterName: orgProfile.organizationName,
       photoUrl: cleanedPhotoUrl,
       imageUrl: cleanedPhotoUrl,
     };
@@ -680,43 +690,48 @@ export default function ShelterDashboard({ user, onLogout }) {
     try {
       if (editingPet) {
         const res = await petsAPI.update(editingPet.id, payload);
-        setPets((prev) =>
-          prev.map((p) =>
-            p.id === editingPet.id
-              ? { ...p, ...res.data, ...payload, photoUrl: cleanedPhotoUrl }
-              : p
-          )
+        const nextPets = pets.map((p) =>
+          p.id === editingPet.id
+            ? { ...p, ...res.data, ...payload, photoUrl: cleanedPhotoUrl }
+            : p
         );
-        setBanner({ type: "success", text: `Updated ${payload.name}.` });
-      } else {
-        const res = await petsAPI.create(payload);
-        setPets((prev) => [
-          {
-            id: Date.now(),
-            ...res.data,
-            ...payload,
-            photoUrl: cleanedPhotoUrl,
-          },
-          ...prev,
-        ]);
+        setPets(nextPets);
+        syncPetsStore(nextPets);
         setBanner({
           type: "success",
-          text: `Registered ${payload.name} in shelter catalog.`,
+          text: `Updated ${payload.name} and synced with Adopter Browse Pets.`,
+        });
+      } else {
+        const res = await petsAPI.create(payload);
+        const created = {
+          id: Date.now(),
+          ...res.data,
+          ...payload,
+          photoUrl: cleanedPhotoUrl,
+        };
+        const nextPets = [created, ...pets];
+        setPets(nextPets);
+        syncPetsStore(nextPets);
+        setBanner({
+          type: "success",
+          text: `Registered ${payload.name} and synced with Adopter Browse Pets.`,
         });
       }
     } catch {
       if (editingPet) {
-        setPets((prev) =>
-          prev.map((p) =>
-            p.id === editingPet.id ? { ...p, ...payload } : p
-          )
+        const nextPets = pets.map((p) =>
+          p.id === editingPet.id ? { ...p, ...payload } : p
         );
+        setPets(nextPets);
+        syncPetsStore(nextPets);
       } else {
-        setPets((prev) => [{ id: Date.now(), ...payload }, ...prev]);
+        const nextPets = [{ id: Date.now(), ...payload }, ...pets];
+        setPets(nextPets);
+        syncPetsStore(nextPets);
       }
       setBanner({
         type: "success",
-        text: `${editingPet ? "Updated" : "Registered"} ${payload.name}.`,
+        text: `${editingPet ? "Updated" : "Registered"} ${payload.name} and synced with Adopter Browse Pets.`,
       });
     } finally {
       setPetModalOpen(false);
@@ -724,89 +739,65 @@ export default function ShelterDashboard({ user, onLogout }) {
   };
 
   const handleVerifyDocument = (appId, docId, nextDocStatus) => {
-    const targetApp = applications.find((a) => a.id === appId);
-    const updatedApps = applications.map((app) =>
+    const nextApps = applications.map((app) =>
       app.id === appId
         ? {
             ...app,
             documents: (app.documents || []).map((d) =>
-              d.id === docId
-                ? {
-                    ...d,
-                    status: nextDocStatus,
-                    verified: nextDocStatus === "VERIFIED",
-                  }
-                : d
+              d.id === docId ? { ...d, status: nextDocStatus } : d
             ),
           }
         : app
     );
-    setApplications(updatedApps);
-    writeSyncList(SYNC_KEYS.ADOPTIONS, updatedApps);
-
-    pushCrossNotification({
-      targetRole: "ADOPTER",
-      title: `PawDoc ${nextDocStatus} (${appId})`,
-      detail: `${orgProfile.organizationName} marked document ${docId} as ${nextDocStatus} for ${targetApp?.petName || "pet"}`,
-      tab: "applications",
-      category: "PawDocs",
-    });
-
+    setApplications(nextApps);
+    writeSyncList(SHARED_ADOPTIONS_KEY, nextApps);
     setBanner({
       type: "success",
-      text: `Document ${docId} marked as ${nextDocStatus} & synced to adopter.`,
+      text: `Document ${docId} marked as ${nextDocStatus}.`,
     });
   };
 
-  const issueCertificateRecord = async ({
-    petName,
-    adopterName,
-    shelterName,
-    issuedDate,
-  }) => {
+  const issueCertificateRecord = async ({ petName, adopterName, issuedDate }) => {
     const certCode = `PC-2026-${Math.floor(1200 + Math.random() * 8799)}`;
-    const cleanPet = petName.trim();
-    const cleanAdopter = adopterName.trim();
-    const cleanShelter = shelterName || orgProfile.organizationName;
-    const cleanDate = issuedDate || new Date().toISOString().slice(0, 10);
-
     const newCert = {
       id: certCode,
       certificateNumber: certCode,
-      title: `PawCert Official Adoption Certificate — ${cleanPet}`,
-      type: "ADOPTION_CERTIFICATE",
-      petName: cleanPet,
-      adopterName: cleanAdopter,
-      shelterName: cleanShelter,
-      issuedBy: cleanShelter,
-      issuedDate: cleanDate,
-      notes: `Issued to ${cleanAdopter} by ${cleanShelter} on ${cleanDate}`,
+      petName: petName.trim(),
+      adopterName: adopterName.trim(),
+      shelterName: orgProfile.organizationName,
+      issuedDate: issuedDate || new Date().toISOString().slice(0, 10),
       status: "ISSUED",
     };
 
-    let saved = newCert;
     try {
       const res = await certificatesAPI.create(newCert);
-      saved = { ...newCert, ...(res?.data || {}) };
+      const saved = { ...newCert, ...(res?.data || {}) };
+      const nextCerts = [saved, ...certificates];
+      setCertificates(nextCerts);
+      writeSyncList(SHARED_CERTS_KEY, nextCerts);
+      setSelectedCertId(saved.id);
+      pushCrossNotification?.({
+        targetRole: "ADOPTER",
+        title: `PawCert Issued (${saved.certificateNumber})`,
+        detail: `Certificate issued for ${saved.petName} (${saved.adopterName})`,
+        tab: "certificates",
+        category: "PawCert",
+      });
+      return saved;
     } catch {
-      saved = newCert;
+      const nextCerts = [newCert, ...certificates];
+      setCertificates(nextCerts);
+      writeSyncList(SHARED_CERTS_KEY, nextCerts);
+      setSelectedCertId(newCert.id);
+      pushCrossNotification?.({
+        targetRole: "ADOPTER",
+        title: `PawCert Issued (${newCert.certificateNumber})`,
+        detail: `Certificate issued for ${newCert.petName} (${newCert.adopterName})`,
+        tab: "certificates",
+        category: "PawCert",
+      });
+      return newCert;
     }
-
-    const latestCerts = readSyncList(SYNC_KEYS.CERTIFICATES, certificates);
-    const updatedCerts = [saved, ...latestCerts];
-    setCertificates(updatedCerts);
-    writeSyncList(SYNC_KEYS.CERTIFICATES, updatedCerts);
-    setSelectedCertId(saved.id);
-
-    pushCrossNotification({
-      targetRole: "ADOPTER",
-      title: `PawCert Issued (${saved.certificateNumber}) — ${cleanPet}`,
-      detail: `${cleanShelter} issued official adoption certificate to ${cleanAdopter} for ${cleanPet}`,
-      tab: "certificates",
-      category: "PawCert",
-    });
-
-    return saved;
   };
 
   const handleApplicationDecision = async (app, nextStatus, alsoSendCert = false) => {
@@ -816,45 +807,36 @@ export default function ShelterDashboard({ user, onLogout }) {
       // Keep UI state updated
     }
 
-    const updatedApps = applications.map((a) =>
+    const nextApps = applications.map((a) =>
       a.id === app.id
         ? {
             ...a,
             status: nextStatus,
             documents:
               nextStatus === "APPROVED"
-                ? (a.documents || []).map((d) => ({
-                    ...d,
-                    status: "VERIFIED",
-                    verified: true,
-                  }))
+                ? (a.documents || []).map((d) => ({ ...d, status: "VERIFIED" }))
                 : a.documents,
           }
         : a
     );
-    setApplications(updatedApps);
-    writeSyncList(SYNC_KEYS.ADOPTIONS, updatedApps);
+    setApplications(nextApps);
+    writeSyncList(SHARED_ADOPTIONS_KEY, nextApps);
 
     if (nextStatus === "APPROVED") {
-      setPets((prev) =>
-        prev.map((p) =>
-          String(p.name || "").toLowerCase() ===
-          String(app.petName || "").toLowerCase()
-            ? { ...p, status: "ADOPTED" }
-            : p
-        )
+      const nextPets = pets.map((p) =>
+        String(p.name || "").toLowerCase() ===
+        String(app.petName || "").toLowerCase()
+          ? { ...p, status: "ADOPTED", adoptionStatus: "ADOPTED" }
+          : p
       );
-      setCertForm((prev) => ({
-        ...prev,
-        petName: app.petName || prev.petName,
-        adopterName: app.applicantName || app.adopterName || prev.adopterName,
-      }));
+      setPets(nextPets);
+      syncPetsStore(nextPets);
     }
 
-    pushCrossNotification({
+    pushCrossNotification?.({
       targetRole: "ADOPTER",
-      title: `Adoption ${nextStatus} (${app.id}) — ${app.petName}`,
-      detail: `${orgProfile.organizationName} marked your application for ${app.petName} as ${nextStatus}`,
+      title: `Application ${app.id} — ${nextStatus}`,
+      detail: `${orgProfile.organizationName} updated adoption request for ${app.petName}`,
       tab: "applications",
       category: "Adoption",
     });
@@ -862,21 +844,18 @@ export default function ShelterDashboard({ user, onLogout }) {
     if (alsoSendCert) {
       const cert = await issueCertificateRecord({
         petName: app.petName,
-        adopterName: app.applicantName || app.adopterName || "Adopter",
-        shelterName: orgProfile.organizationName,
+        adopterName: app.applicantName || "Adopter",
         issuedDate: new Date().toISOString().slice(0, 10),
       });
       setBanner({
         type: "success",
-        text: `Approved ${app.id} and sent PawCert ${cert.certificateNumber} to ${
-          app.applicantName || app.adopterName || "Adopter"
-        }!`,
+        text: `Approved ${app.id} and sent PawCert ${cert.certificateNumber} to ${app.applicantName}!`,
       });
       setActiveTab("certificates");
     } else {
       setBanner({
         type: "success",
-        text: `Application ${app.id} marked as ${nextStatus} & synced to adopter.`,
+        text: `Application ${app.id} marked as ${nextStatus}.`,
       });
     }
   };
@@ -916,42 +895,32 @@ export default function ShelterDashboard({ user, onLogout }) {
     try {
       if (editingRescue) {
         const res = await rescuesAPI.update(editingRescue.id, payload);
-        const updatedList = rescues.map((r) =>
-          r.id === editingRescue.id ? { ...r, ...res.data, ...payload } : r
+        setRescues((prev) =>
+          prev.map((r) =>
+            r.id === editingRescue.id ? { ...r, ...res.data, ...payload } : r
+          )
         );
-        setRescues(updatedList);
-        writeSyncList(SYNC_KEYS.RESCUES, updatedList);
         setBanner({
           type: "success",
           text: `Updated rescue case #${editingRescue.id}.`,
         });
       } else {
         const res = await rescuesAPI.create(payload);
-        const created = { id: Date.now(), ...res.data, ...payload };
-        const updatedList = [created, ...rescues];
-        setRescues(updatedList);
-        writeSyncList(SYNC_KEYS.RESCUES, updatedList);
-        pushCrossNotification({
-          targetRole: "VOLUNTEER",
-          title: `New Rescue Case #${created.id}`,
-          detail: `${created.summary} at ${created.location}`,
-          tab: "rescues",
-          category: "Rescue",
-        });
+        setRescues((prev) => [
+          { id: Date.now(), ...res.data, ...payload },
+          ...prev,
+        ]);
         setBanner({ type: "success", text: "Logged new rescue case." });
       }
     } catch {
       if (editingRescue) {
-        const updatedList = rescues.map((r) =>
-          r.id === editingRescue.id ? { ...r, ...payload } : r
+        setRescues((prev) =>
+          prev.map((r) =>
+            r.id === editingRescue.id ? { ...r, ...payload } : r
+          )
         );
-        setRescues(updatedList);
-        writeSyncList(SYNC_KEYS.RESCUES, updatedList);
       } else {
-        const created = { id: Date.now(), ...payload };
-        const updatedList = [created, ...rescues];
-        setRescues(updatedList);
-        writeSyncList(SYNC_KEYS.RESCUES, updatedList);
+        setRescues((prev) => [{ id: Date.now(), ...payload }, ...prev]);
       }
       setBanner({ type: "success", text: "Saved rescue case." });
     } finally {
@@ -978,24 +947,14 @@ export default function ShelterDashboard({ user, onLogout }) {
   const handleAssignRescue = (rescueId) => {
     const assignee = (assignInputs[rescueId] || "").trim();
     if (!assignee) return;
-    const targetCase = rescues.find((r) => r.id === rescueId);
-    const updatedList = rescues.map((r) =>
-      r.id === rescueId
-        ? { ...r, assignedTo: assignee, status: "IN_PROGRESS" }
-        : r
+    setRescues((prev) =>
+      prev.map((r) =>
+        r.id === rescueId
+          ? { ...r, assignedTo: assignee, status: "IN_PROGRESS" }
+          : r
+      )
     );
-    setRescues(updatedList);
-    writeSyncList(SYNC_KEYS.RESCUES, updatedList);
     setAssignInputs((prev) => ({ ...prev, [rescueId]: "" }));
-
-    pushCrossNotification({
-      targetRole: "VOLUNTEER",
-      title: `Assigned Rescue Case #${rescueId}`,
-      detail: `${targetCase?.summary || "Rescue mission"} (${targetCase?.location || "Chennai"}) assigned to ${assignee}`,
-      tab: "rescues",
-      category: "Rescue",
-    });
-
     setBanner({
       type: "success",
       text: `Assigned rescue case #${rescueId} to ${assignee}.`,
@@ -1094,13 +1053,7 @@ export default function ShelterDashboard({ user, onLogout }) {
       roleTitle="Shelter / NGO Portal"
       navItems={NAV_ITEMS}
       activeTab={activeTab}
-      onSelectTab={(tab) => {
-        setActiveTab(tab);
-        if (tab === "notifications") {
-          markRoleNotificationsRead("SHELTER");
-          setCrossNotifications(getNotificationsForRole("SHELTER"));
-        }
-      }}
+      onSelectTab={setActiveTab}
       user={{
         ...user,
         fullName: user?.fullName || user?.name || "Ram Kumar",
@@ -1361,7 +1314,7 @@ export default function ShelterDashboard({ user, onLogout }) {
                   {
                     key: "applicantName",
                     header: "Adopter",
-                    render: (r) => r.applicantName || r.adopterName || "Adopter",
+                    render: (r) => r.applicantName || "Adopter",
                   },
                   {
                     key: "housingType",
@@ -1471,7 +1424,7 @@ export default function ShelterDashboard({ user, onLogout }) {
                               {app.petName}
                             </h2>
                             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                              Adopter: {app.applicantName || app.adopterName || "Anurag"}
+                              Adopter: {app.applicantName || "Anurag"}
                             </span>
                             <StatusBadge status={app.status || "PENDING"} />
                           </div>
@@ -1525,64 +1478,56 @@ export default function ShelterDashboard({ user, onLogout }) {
                         Submitted Adopter Verification Documents
                       </p>
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        {(app.documents || []).map((doc, dIdx) => {
-                          const docKey = doc.id || `${app.id}-doc-${dIdx}`;
-                          return (
-                            <div
-                              key={docKey}
-                              className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-[#F4F7FC]/70 p-3.5"
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <FileText className="h-4 w-4 text-[#2563EB] shrink-0" />
-                                <div className="min-w-0">
-                                  <p className="truncate text-xs font-bold text-[#172554]">
-                                    {doc.name}
-                                  </p>
-                                  <p className="text-[11px] text-[#64748B]">
-                                    {doc.type} • Uploaded {doc.uploadedAt || "2026-12-10"}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0">
-                                <StatusBadge
-                                  status={
-                                    doc.status ||
-                                    (doc.verified ? "VERIFIED" : "PENDING")
-                                  }
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleVerifyDocument(
-                                      app.id,
-                                      docKey,
-                                      "VERIFIED"
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                                >
-                                  <Check className="h-3 w-3" />
-                                  <span>Verify</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleVerifyDocument(
-                                      app.id,
-                                      docKey,
-                                      "REJECTED"
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                                >
-                                  <XCircle className="h-3 w-3" />
-                                  <span>Reject</span>
-                                </button>
+                        {(app.documents || []).map((doc) => (
+                          <div
+                            key={doc.id}
+                            className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-[#F4F7FC]/70 p-3.5"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FileText className="h-4 w-4 text-[#2563EB] shrink-0" />
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-bold text-[#172554]">
+                                  {doc.name}
+                                </p>
+                                <p className="text-[11px] text-[#64748B]">
+                                  {doc.type} • Uploaded {doc.uploadedAt}
+                                </p>
                               </div>
                             </div>
-                          );
-                        })}
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <StatusBadge status={doc.status || "PENDING"} />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleVerifyDocument(
+                                    app.id,
+                                    doc.id,
+                                    "VERIFIED"
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                              >
+                                <Check className="h-3 w-3" />
+                                <span>Verify</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleVerifyDocument(
+                                    app.id,
+                                    doc.id,
+                                    "REJECTED"
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                <XCircle className="h-3 w-3" />
+                                <span>Reject</span>
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   </div>
@@ -2017,11 +1962,9 @@ export default function ShelterDashboard({ user, onLogout }) {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setReadIds(notifications.map((item) => item.id));
-                    markRoleNotificationsRead("SHELTER");
-                    setCrossNotifications(getNotificationsForRole("SHELTER"));
-                  }}
+                  onClick={() =>
+                    setReadIds(notifications.map((item) => item.id))
+                  }
                   className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#172554] hover:bg-slate-50 self-start sm:self-auto"
                 >
                   Mark All as Read
@@ -2030,7 +1973,7 @@ export default function ShelterDashboard({ user, onLogout }) {
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {notifications.map((n) => {
-                  const isRead = readIds.includes(n.id) || n.read === true;
+                  const isRead = readIds.includes(n.id);
                   return (
                     <div
                       key={n.id}
@@ -2064,11 +2007,9 @@ export default function ShelterDashboard({ user, onLogout }) {
                         {!isRead && (
                           <button
                             type="button"
-                            onClick={() => {
-                              setReadIds((prev) => [...prev, n.id]);
-                              markRoleNotificationsRead("SHELTER", n.id);
-                              setCrossNotifications(getNotificationsForRole("SHELTER"));
-                            }}
+                            onClick={() =>
+                              setReadIds((prev) => [...prev, n.id])
+                            }
                             className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-[#172554]"
                           >
                             <Check className="h-3.5 w-3.5" />
@@ -2093,7 +2034,7 @@ export default function ShelterDashboard({ user, onLogout }) {
                     alt="Shelter rescue team"
                     className="h-full w-full object-cover opacity-65"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-900/35 to-transparent p-6 flex flex-col justify-end text-white">
+                  <div className="absolute inset-0 bg-linear-to-t from-slate-950/85 via-slate-900/35 to-transparent p-6 flex flex-col justify-end text-white">
                     <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold w-fit mb-2">
                       <ShieldCheck className="h-3.5 w-3.5" />
                       <span>Verified Partner Shelter • {orgProfile.regNumber}</span>

@@ -1841,7 +1841,7 @@ export default function VeterinarianDashboard({ user, onLogout }) {
                     alt="Veterinary care"
                     className="h-full w-full object-cover opacity-65"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-900/35 to-transparent p-6 flex flex-col justify-end text-white">
+                  <div className="absolute inset-0 bg-linear-to-t from-slate-950/85 via-slate-900/35 to-transparent p-6 flex flex-col justify-end text-white">
                     <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold w-fit mb-2">
                       <ShieldCheck className="h-3.5 w-3.5" />
                       <span>Licensed Veterinarian • {vetProfile.licenseNo}</span>
