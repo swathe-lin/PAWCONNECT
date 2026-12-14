@@ -652,24 +652,108 @@ export default function AdopterDashboard({ user, onLogout }) {
   }, []);
 
   const adoptedPets = useMemo(() => {
-    const linked = pets.filter((p) => {
-      const status = String(p.status || p.adoptionStatus || "").toUpperCase();
-      const ownerMatch = p.ownerEmail && user?.email ? p.ownerEmail === user.email : false;
-      return status === "ADOPTED" || ownerMatch;
-    });
-    if (linked.length > 0) return linked;
+    const userEmail = String(user?.email || "").trim().toLowerCase();
+    const userId = user?.id != null ? String(user.id).trim() : "";
+    const adopterNames = new Set(
+      [profileForm.fullName, user?.fullName, user?.name, user?.username]
+        .map((v) => String(v || "").trim().toLowerCase())
+        .filter(Boolean)
+    );
 
-    const buddy = pets.find((p) => String(p.name || "").trim().toUpperCase() === "BUDDY");
+    const matchesCurrentUser = (record) => {
+      if (!record) return false;
+      const recEmail = String(
+        record.ownerEmail || record.adopterEmail || record.email || ""
+      )
+        .trim()
+        .toLowerCase();
+      if (userEmail && recEmail && recEmail === userEmail) return true;
+
+      const recUserId =
+        record.ownerId != null
+          ? String(record.ownerId).trim()
+          : record.adopterId != null
+          ? String(record.adopterId).trim()
+          : "";
+      if (userId && recUserId && recUserId === userId) return true;
+
+      const recName = String(
+        record.ownerName || record.adopterName || ""
+      )
+        .trim()
+        .toLowerCase();
+      if (recName && adopterNames.has(recName)) return true;
+
+      return false;
+    };
+
+    const approvedPetNames = new Set();
+    const approvedPetIds = new Set();
+
+    (applications || []).forEach((app) => {
+      const appStatus = String(app.status || "").toUpperCase();
+      const isApproved = appStatus === "APPROVED" || appStatus === "ADOPTED";
+      const hasOtherOwner =
+        (userEmail &&
+          app.adopterEmail &&
+          String(app.adopterEmail).trim().toLowerCase() !== userEmail) ||
+        (userId &&
+          app.adopterId != null &&
+          String(app.adopterId).trim() !== userId);
+
+      if (isApproved && !hasOtherOwner) {
+        if (app.petId != null) approvedPetIds.add(String(app.petId));
+        if (app.petName) {
+          approvedPetNames.add(String(app.petName).trim().toLowerCase());
+        }
+      }
+    });
+
+    (certificates || []).forEach((cert) => {
+      const certType = String(cert.type || "ADOPTION_CERTIFICATE").toUpperCase();
+      const certMatchesUser =
+        matchesCurrentUser(cert) ||
+        (!cert.adopterEmail && !cert.adopterName);
+
+      if (certType.includes("ADOPTION") && certMatchesUser) {
+        if (cert.petId != null) approvedPetIds.add(String(cert.petId));
+        if (cert.petName) {
+          approvedPetNames.add(String(cert.petName).trim().toLowerCase());
+        }
+      }
+    });
+
+    const linked = pets.filter((p) => {
+      if (matchesCurrentUser(p)) return true;
+      if (p.id != null && approvedPetIds.has(String(p.id))) return true;
+      if (p.name && approvedPetNames.has(String(p.name).trim().toLowerCase())) {
+        return true;
+      }
+      return false;
+    });
+
+    if (linked.length > 0) {
+      return linked.map((p) => ({
+        ...p,
+        status: p.status === "AVAILABLE" ? "ADOPTED" : p.status || "ADOPTED",
+      }));
+    }
+
+    const buddy = pets.find(
+      (p) => String(p.name || "").trim().toUpperCase() === "BUDDY"
+    );
     return buddy
       ? [
           {
             ...buddy,
             status: "ACTIVE_CARE",
-            careNotes: buddy.careNotes || "Scheduled checkup with Dr. Meera Krishnan; morning & evening walks.",
+            careNotes:
+              buddy.careNotes ||
+              "Scheduled checkup with Dr. Meera Krishnan; morning & evening walks.",
           },
         ]
       : [];
-  }, [pets, user]);
+  }, [pets, applications, certificates, user, profileForm.fullName]);
 
   const activeApplicationsCount = useMemo(
     () =>
