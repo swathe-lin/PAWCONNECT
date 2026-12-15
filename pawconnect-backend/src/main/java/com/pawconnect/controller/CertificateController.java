@@ -11,7 +11,7 @@ import java.util.Collections;
 
 @RestController
 @RequestMapping("/api/certificates")
-@CrossOrigin(origins = "http://localhost:5173")
+@CrossOrigin(origins = "${app.cors.allowed-origins:http://localhost:5173}")
 public class CertificateController {
 
     @GetMapping
