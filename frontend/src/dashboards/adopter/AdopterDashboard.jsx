@@ -432,6 +432,7 @@ function buildFullPetCatalog(apiPets = [], syncedPets = []) {
     merged.push(enriched);
   };
 
+  // All shelter-registered pets first (synced + API), followed by companion catalog
   (syncedPets || []).forEach((p, idx) => addCandidate(p, idx));
   (apiPets || []).forEach((p, idx) => addCandidate(p, idx + merged.length));
   EXTRA_COMPANIONS.forEach((c, idx) => addCandidate(c, idx + merged.length));
@@ -651,6 +652,7 @@ export default function AdopterDashboard({ user, onLogout }) {
     };
   }, []);
 
+  // Strict per-user "My Pets": only pets actually adopted by the logged-in user
   const adoptedPets = useMemo(() => {
     const userEmail = String(user?.email || "").trim().toLowerCase();
     const userId = user?.id != null ? String(user.id).trim() : "";
@@ -660,29 +662,42 @@ export default function AdopterDashboard({ user, onLogout }) {
         .filter(Boolean)
     );
 
-    const matchesCurrentUser = (record) => {
+    const recordBelongsToCurrentUser = (record) => {
       if (!record) return false;
+
       const recEmail = String(
-        record.ownerEmail || record.adopterEmail || record.email || ""
+        record.ownerEmail ||
+          record.adopterEmail ||
+          record.applicantEmail ||
+          record.email ||
+          ""
       )
         .trim()
         .toLowerCase();
-      if (userEmail && recEmail && recEmail === userEmail) return true;
+      if (userEmail && recEmail) {
+        return recEmail === userEmail;
+      }
 
       const recUserId =
         record.ownerId != null
           ? String(record.ownerId).trim()
           : record.adopterId != null
           ? String(record.adopterId).trim()
+          : record.applicantId != null
+          ? String(record.applicantId).trim()
           : "";
-      if (userId && recUserId && recUserId === userId) return true;
+      if (userId && recUserId) {
+        return recUserId === userId;
+      }
 
       const recName = String(
-        record.ownerName || record.adopterName || ""
+        record.ownerName || record.adopterName || record.applicantName || ""
       )
         .trim()
         .toLowerCase();
-      if (recName && adopterNames.has(recName)) return true;
+      if (recName) {
+        return adopterNames.has(recName);
+      }
 
       return false;
     };
@@ -693,66 +708,67 @@ export default function AdopterDashboard({ user, onLogout }) {
     (applications || []).forEach((app) => {
       const appStatus = String(app.status || "").toUpperCase();
       const isApproved = appStatus === "APPROVED" || appStatus === "ADOPTED";
-      const hasOtherOwner =
-        (userEmail &&
-          app.adopterEmail &&
-          String(app.adopterEmail).trim().toLowerCase() !== userEmail) ||
-        (userId &&
-          app.adopterId != null &&
-          String(app.adopterId).trim() !== userId);
+      if (!isApproved) return;
 
-      if (isApproved && !hasOtherOwner) {
-        if (app.petId != null) approvedPetIds.add(String(app.petId));
-        if (app.petName) {
-          approvedPetNames.add(String(app.petName).trim().toLowerCase());
-        }
+      const hasExplicitOwner = Boolean(
+        app.adopterEmail ||
+          app.applicantEmail ||
+          app.adopterId != null ||
+          app.applicantId != null ||
+          app.adopterName ||
+          app.applicantName
+      );
+
+      if (hasExplicitOwner && !recordBelongsToCurrentUser(app)) {
+        return;
+      }
+
+      if (app.petId != null) approvedPetIds.add(String(app.petId));
+      if (app.petName) {
+        approvedPetNames.add(String(app.petName).trim().toLowerCase());
       }
     });
 
     (certificates || []).forEach((cert) => {
       const certType = String(cert.type || "ADOPTION_CERTIFICATE").toUpperCase();
-      const certMatchesUser =
-        matchesCurrentUser(cert) ||
-        (!cert.adopterEmail && !cert.adopterName);
+      if (!certType.includes("ADOPTION")) return;
 
-      if (certType.includes("ADOPTION") && certMatchesUser) {
-        if (cert.petId != null) approvedPetIds.add(String(cert.petId));
-        if (cert.petName) {
-          approvedPetNames.add(String(cert.petName).trim().toLowerCase());
+      const hasExplicitAdopter = Boolean(
+        cert.adopterEmail || cert.ownerEmail || cert.adopterId != null || cert.adopterName || cert.ownerName
+      );
+      if (hasExplicitAdopter && !recordBelongsToCurrentUser(cert)) {
+        return;
+      }
+
+      if (cert.petId != null) approvedPetIds.add(String(cert.petId));
+      if (cert.petName) {
+        approvedPetNames.add(String(cert.petName).trim().toLowerCase());
+      }
+    });
+
+    const seen = new Set();
+    return pets
+      .filter((p) => {
+        const directOwnerMatch =
+          (p.ownerEmail || p.adopterEmail || p.ownerId != null || p.adopterId != null || p.ownerName || p.adopterName) &&
+          recordBelongsToCurrentUser(p);
+        const approvedIdMatch = p.id != null && approvedPetIds.has(String(p.id));
+        const approvedNameMatch =
+          p.name && approvedPetNames.has(String(p.name).trim().toLowerCase());
+
+        if (!directOwnerMatch && !approvedIdMatch && !approvedNameMatch) {
+          return false;
         }
-      }
-    });
 
-    const linked = pets.filter((p) => {
-      if (matchesCurrentUser(p)) return true;
-      if (p.id != null && approvedPetIds.has(String(p.id))) return true;
-      if (p.name && approvedPetNames.has(String(p.name).trim().toLowerCase())) {
+        const dedupKey = `${String(p.id || "")}|${String(p.name || "").trim().toLowerCase()}`;
+        if (seen.has(dedupKey)) return false;
+        seen.add(dedupKey);
         return true;
-      }
-      return false;
-    });
-
-    if (linked.length > 0) {
-      return linked.map((p) => ({
+      })
+      .map((p) => ({
         ...p,
         status: p.status === "AVAILABLE" ? "ADOPTED" : p.status || "ADOPTED",
       }));
-    }
-
-    const buddy = pets.find(
-      (p) => String(p.name || "").trim().toUpperCase() === "BUDDY"
-    );
-    return buddy
-      ? [
-          {
-            ...buddy,
-            status: "ACTIVE_CARE",
-            careNotes:
-              buddy.careNotes ||
-              "Scheduled checkup with Dr. Meera Krishnan; morning & evening walks.",
-          },
-        ]
-      : [];
   }, [pets, applications, certificates, user, profileForm.fullName]);
 
   const activeApplicationsCount = useMemo(
@@ -916,7 +932,7 @@ export default function AdopterDashboard({ user, onLogout }) {
     return pets.filter((pet) => {
       const q = petSearch.trim().toLowerCase();
       if (q) {
-        const match = [pet.name, pet.breed, pet.location, pet.species]
+        const match = [pet.name, pet.breed, pet.location, pet.species, pet.shelterName]
           .filter(Boolean)
           .some((v) => String(v).toLowerCase().includes(q));
         if (!match) return false;
@@ -971,6 +987,7 @@ export default function AdopterDashboard({ user, onLogout }) {
       shelterName: applyPet.shelterName || "City Paw Shelter",
       adopterName: adopterLabel,
       adopterEmail: user?.email || "",
+      adopterId: user?.id ?? null,
       submittedDate: new Date().toISOString().slice(0, 10),
       housingType: applyHousing,
       notes: applyNotes.trim() || "Ready to provide a loving, safe home.",
@@ -1254,9 +1271,9 @@ export default function AdopterDashboard({ user, onLogout }) {
 
   const statsCards = [
     {
-      label: "Total Pets",
-      value: pets.length,
-      sub: `${adoptedPets.length} linked to your profile`,
+      label: "Adopted Pets",
+      value: adoptedPets.length,
+      sub: `${pets.length} total pets in shelter directory`,
       icon: Heart,
       color: "bg-blue-50 text-[#2563EB]",
     },
@@ -1510,15 +1527,15 @@ export default function AdopterDashboard({ user, onLogout }) {
                 <div className="space-y-1">
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] px-3 py-1 text-xs font-semibold text-[#2563EB]">
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>Companion Directory</span>
+                    <span>Shelter Companion Directory</span>
                   </div>
                   <h1 className="text-2xl font-bold text-[#172554]">Browse Pets</h1>
                   <p className="text-sm text-[#64748B]">
-                    Search by name or breed, filter by species, age, gender, or location, save favorites, and apply.
+                    Explore all shelter-registered pets—search by name, breed, or shelter, filter by species, age, gender, or location, and apply.
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-[#F4F7FC] px-4 py-2.5 text-xs font-semibold text-[#172554] self-start sm:self-auto">
-                  Showing {filteredPets.length} of {pets.length} companions
+                  Showing {filteredPets.length} of {pets.length} shelter pets
                 </div>
               </div>
 
@@ -1527,7 +1544,7 @@ export default function AdopterDashboard({ user, onLogout }) {
                   type="text"
                   value={petSearch}
                   onChange={(e) => setPetSearch(e.target.value)}
-                  placeholder="Search name or breed..."
+                  placeholder="Search name, breed, or shelter..."
                   className="pc-input"
                 />
                 <select
@@ -1578,7 +1595,7 @@ export default function AdopterDashboard({ user, onLogout }) {
               {filteredPets.length === 0 ? (
                 <EmptyState
                   title="No matching pets"
-                  description="Clear or adjust your filters to see available pets."
+                  description="Clear or adjust your filters to see shelter-registered pets."
                   actionLabel="Reset Filters"
                   onAction={() => {
                     setPetSearch("");
@@ -2144,7 +2161,11 @@ export default function AdopterDashboard({ user, onLogout }) {
                 <div>
                   <h1 className="text-2xl font-bold text-[#172554]">My Pets</h1>
                   <p className="text-sm text-[#64748B]">
-                    View profiles, health summaries, and update permitted pet care notes.
+                    Companions adopted under{" "}
+                    <strong className="text-[#172554]">
+                      {profileForm.fullName || user?.email || "your account"}
+                    </strong>
+                    .
                   </p>
                 </div>
                 <button
@@ -2153,73 +2174,82 @@ export default function AdopterDashboard({ user, onLogout }) {
                   className="pc-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs self-start sm:self-auto"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>Browse More Pets</span>
+                  <span>Browse Pets to Adopt</span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {adoptedPets.map((pet, idx) => (
-                  <div
-                    key={pet.id}
-                    className="pc-card overflow-hidden flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="h-52 w-full bg-slate-100 flex items-center justify-center p-2">
-                        <img
-                          src={resolvePetPhoto(pet, idx)}
-                          alt={pet.name}
-                          className="h-full w-full object-contain rounded-lg"
-                        />
-                      </div>
-                      <div className="p-5 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h3 className="text-lg font-bold text-[#172554]">
-                              {pet.name}
-                            </h3>
-                            {pet.nickname && (
-                              <p className="text-xs text-[#2563EB]">
-                                Nickname: &ldquo;{pet.nickname}&rdquo;
+              {adoptedPets.length === 0 ? (
+                <EmptyState
+                  title="No adopted pets yet"
+                  description="Once a shelter approves your adoption application or issues an adoption certificate for your account, your adopted pets will appear here."
+                  actionLabel="Browse Shelter Pets"
+                  onAction={() => setActiveTab("browse-pets")}
+                />
+              ) : (
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+                  {adoptedPets.map((pet, idx) => (
+                    <div
+                      key={pet.id || `${pet.name}-${idx}`}
+                      className="pc-card overflow-hidden flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="h-52 w-full bg-slate-100 flex items-center justify-center p-2">
+                          <img
+                            src={resolvePetPhoto(pet, idx)}
+                            alt={pet.name}
+                            className="h-full w-full object-contain rounded-lg"
+                          />
+                        </div>
+                        <div className="p-5 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <h3 className="text-lg font-bold text-[#172554]">
+                                {pet.name}
+                              </h3>
+                              {pet.nickname && (
+                                <p className="text-xs text-[#2563EB]">
+                                  Nickname: &ldquo;{pet.nickname}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                            <StatusBadge status={pet.status || "ADOPTED"} />
+                          </div>
+                          <p className="text-xs text-[#64748B]">
+                            {pet.species || "Pet"} • {pet.breed || "Mixed"} • {pet.age ?? 2} yrs
+                          </p>
+                          <div className="rounded-xl bg-[#F4F7FC] p-3 text-xs space-y-1 text-slate-700">
+                            <p>
+                              <strong className="text-[#172554]">Vaccines:</strong>{" "}
+                              {pet.vaccinationNotes}
+                            </p>
+                            {pet.careNotes && (
+                              <p>
+                                <strong className="text-[#172554]">Care Note:</strong>{" "}
+                                {pet.careNotes}
                               </p>
                             )}
                           </div>
-                          <StatusBadge status={pet.status || "ACTIVE_CARE"} />
-                        </div>
-                        <p className="text-xs text-[#64748B]">
-                          {pet.species || "Pet"} • {pet.breed || "Mixed"} • {pet.age ?? 2} yrs
-                        </p>
-                        <div className="rounded-xl bg-[#F4F7FC] p-3 text-xs space-y-1 text-slate-700">
-                          <p>
-                            <strong className="text-[#172554]">Vaccines:</strong>{" "}
-                            {pet.vaccinationNotes}
-                          </p>
-                          {pet.careNotes && (
-                            <p>
-                              <strong className="text-[#172554]">Care Note:</strong>{" "}
-                              {pet.careNotes}
-                            </p>
-                          )}
                         </div>
                       </div>
+                      <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPet(pet);
+                            setEditPetNotes({
+                              nickname: pet.nickname || "",
+                              careNotes: pet.careNotes || "",
+                            });
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#172554] hover:bg-slate-50"
+                        >
+                          Edit Care Info
+                        </button>
+                      </div>
                     </div>
-                    <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPet(pet);
-                          setEditPetNotes({
-                            nickname: pet.nickname || "",
-                            careNotes: pet.careNotes || "",
-                          });
-                        }}
-                        className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#172554] hover:bg-slate-50"
-                      >
-                        Edit Care Info
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -2743,7 +2773,7 @@ export default function AdopterDashboard({ user, onLogout }) {
                     PawCert Ready
                   </span>
                   <h2 className="text-base font-bold text-[#172554]">
-                    Buddy — Preventive Wellness &amp; Vaccination Record Active
+                    Preventive Wellness &amp; Vaccination Record Active
                   </h2>
                   <p className="text-xs text-[#64748B]">
                     Official shelter &amp; clinic certificates issued for your pets will appear here once finalized.

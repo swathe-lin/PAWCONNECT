@@ -259,18 +259,44 @@ function getFallbackPetImage(pet) {
   return SHELTER_IMAGES.GOLDEN_RETRIEVER;
 }
 
+function getPetIdentityKey(pet) {
+  if (!pet) return "";
+  if (pet.id !== undefined && pet.id !== null && String(pet.id).trim() !== "") {
+    return `id:${String(pet.id).trim().toLowerCase()}`;
+  }
+  return [
+    String(pet.name || "").trim().toLowerCase(),
+    String(pet.breed || "").trim().toLowerCase(),
+    String(pet.species || "").trim().toLowerCase(),
+  ].join("|");
+}
+
+function deduplicatePets(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list.filter((item) => {
+    if (!item || !String(item.name || "").trim()) return false;
+    const key = getPetIdentityKey(item);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function syncPetsStore(nextPets) {
-  writeSyncList(SHARED_PETS_KEY, nextPets);
-  writeSyncList("pawconnect_shelter_pets", nextPets);
+  const cleaned = deduplicatePets(nextPets);
+  writeSyncList(SHARED_PETS_KEY, cleaned);
+  writeSyncList("pawconnect_shelter_pets", cleaned);
 }
 
 export default function ShelterDashboard({ user, onLogout }) {
   const [activeTab, setActiveTab] = useState("overview");
   const [loading, setLoading] = useState(true);
+  const [savingPet, setSavingPet] = useState(false);
   const [banner, setBanner] = useState(null);
 
   const [pets, setPets] = useState(() => {
-    const synced = readSyncList(SHARED_PETS_KEY, []);
+    const synced = deduplicatePets(readSyncList(SHARED_PETS_KEY, []));
     return synced.length > 0 ? synced : INITIAL_SHELTER_PETS;
   });
   const [applications, setApplications] = useState(() => {
@@ -350,7 +376,7 @@ export default function ShelterDashboard({ user, onLogout }) {
 
   useEffect(() => {
     const handleSync = () => {
-      const syncedPets = readSyncList(SHARED_PETS_KEY, []);
+      const syncedPets = deduplicatePets(readSyncList(SHARED_PETS_KEY, []));
       if (syncedPets.length > 0) setPets(syncedPets);
 
       const syncedApps = readSyncList(SHARED_ADOPTIONS_KEY, []);
@@ -387,7 +413,7 @@ export default function ShelterDashboard({ user, onLogout }) {
           const list = Array.isArray(petsRes.value.data)
             ? petsRes.value.data
             : petsRes.value.data?.content || [];
-          const syncedPets = readSyncList(SHARED_PETS_KEY, []);
+          const syncedPets = deduplicatePets(readSyncList(SHARED_PETS_KEY, []));
           const normalizedApiPets = list.map((p, idx) => ({
             ...p,
             location:
@@ -401,21 +427,7 @@ export default function ShelterDashboard({ user, onLogout }) {
             ),
           }));
 
-          const mergedPets = [...syncedPets, ...normalizedApiPets].filter(
-            (item, index, arr) => {
-              if (!item || !item.name) return false;
-              return (
-                arr.findIndex(
-                  (other) =>
-                    (other.id && item.id && String(other.id) === String(item.id)) ||
-                    (String(other.name).trim().toLowerCase() ===
-                      String(item.name).trim().toLowerCase() &&
-                      String(other.breed || "").trim().toLowerCase() ===
-                        String(item.breed || "").trim().toLowerCase())
-                ) === index
-              );
-            }
-          );
+          const mergedPets = deduplicatePets([...syncedPets, ...normalizedApiPets]);
 
           if (mergedPets.length > 0) {
             setPets(mergedPets);
@@ -671,7 +683,9 @@ export default function ShelterDashboard({ user, onLogout }) {
 
   const handleSavePet = async (e) => {
     e.preventDefault();
-    if (!petForm.name.trim()) return;
+    if (savingPet || !petForm.name.trim()) return;
+    setSavingPet(true);
+
     const cleanedPhotoUrl = sanitizeImageUrl(
       petForm.photoUrl,
       petForm.breed,
@@ -690,10 +704,15 @@ export default function ShelterDashboard({ user, onLogout }) {
     try {
       if (editingPet) {
         const res = await petsAPI.update(editingPet.id, payload);
-        const nextPets = pets.map((p) =>
-          p.id === editingPet.id
-            ? { ...p, ...res.data, ...payload, photoUrl: cleanedPhotoUrl }
-            : p
+        const updatedRecord = {
+          ...editingPet,
+          ...(res?.data || {}),
+          ...payload,
+          id: res?.data?.id ?? editingPet.id,
+          photoUrl: cleanedPhotoUrl,
+        };
+        const nextPets = deduplicatePets(
+          pets.map((p) => (p.id === editingPet.id ? updatedRecord : p))
         );
         setPets(nextPets);
         syncPetsStore(nextPets);
@@ -704,12 +723,12 @@ export default function ShelterDashboard({ user, onLogout }) {
       } else {
         const res = await petsAPI.create(payload);
         const created = {
-          id: Date.now(),
-          ...res.data,
+          ...(res?.data || {}),
           ...payload,
+          id: res?.data?.id ?? `pet-${Date.now()}`,
           photoUrl: cleanedPhotoUrl,
         };
-        const nextPets = [created, ...pets];
+        const nextPets = deduplicatePets([created, ...pets]);
         setPets(nextPets);
         syncPetsStore(nextPets);
         setBanner({
@@ -719,13 +738,16 @@ export default function ShelterDashboard({ user, onLogout }) {
       }
     } catch {
       if (editingPet) {
-        const nextPets = pets.map((p) =>
-          p.id === editingPet.id ? { ...p, ...payload } : p
+        const nextPets = deduplicatePets(
+          pets.map((p) => (p.id === editingPet.id ? { ...p, ...payload } : p))
         );
         setPets(nextPets);
         syncPetsStore(nextPets);
       } else {
-        const nextPets = [{ id: Date.now(), ...payload }, ...pets];
+        const nextPets = deduplicatePets([
+          { id: `pet-${Date.now()}`, ...payload },
+          ...pets,
+        ]);
         setPets(nextPets);
         syncPetsStore(nextPets);
       }
@@ -734,6 +756,7 @@ export default function ShelterDashboard({ user, onLogout }) {
         text: `${editingPet ? "Updated" : "Registered"} ${payload.name} and synced with Adopter Browse Pets.`,
       });
     } finally {
+      setSavingPet(false);
       setPetModalOpen(false);
     }
   };
@@ -823,11 +846,13 @@ export default function ShelterDashboard({ user, onLogout }) {
     writeSyncList(SHARED_ADOPTIONS_KEY, nextApps);
 
     if (nextStatus === "APPROVED") {
-      const nextPets = pets.map((p) =>
-        String(p.name || "").toLowerCase() ===
-        String(app.petName || "").toLowerCase()
-          ? { ...p, status: "ADOPTED", adoptionStatus: "ADOPTED" }
-          : p
+      const nextPets = deduplicatePets(
+        pets.map((p) =>
+          String(p.name || "").toLowerCase() ===
+          String(app.petName || "").toLowerCase()
+            ? { ...p, status: "ADOPTED", adoptionStatus: "ADOPTED" }
+            : p
+        )
       );
       setPets(nextPets);
       syncPetsStore(nextPets);
@@ -1188,7 +1213,7 @@ export default function ShelterDashboard({ user, onLogout }) {
 
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
                 {pets.map((pet, idx) => {
-                  const key = pet.id || idx;
+                  const key = getPetIdentityKey(pet) || `pet-${idx}`;
                   const isFull = fullViewMap[key] !== false;
                   const photo = sanitizeImageUrl(
                     pet.photoUrl || pet.imageUrl,
@@ -2313,8 +2338,12 @@ export default function ShelterDashboard({ user, onLogout }) {
             >
               Cancel
             </button>
-            <button type="submit" className="pc-btn-primary px-4 py-2 text-xs">
-              Save Pet
+            <button
+              type="submit"
+              disabled={savingPet}
+              className="pc-btn-primary px-4 py-2 text-xs"
+            >
+              {savingPet ? "Saving..." : "Save Pet"}
             </button>
           </div>
         </form>
